@@ -1,0 +1,448 @@
+import pandas as pd
+import numpy as np
+import seaborn as sns
+import matplotlib.pyplot as plt
+import math
+
+df = pd.read_excel("deliveries_ipl1.xlsx", sheet_name="deliveries")
+
+print("------------------------------------------------------------")
+df.info()
+print("------------------------------------------------------------")
+
+print(df.describe())
+print(df.isnull().sum())
+
+df = df.fillna(0)
+print(df.isnull().sum())
+
+
+# ===== Cell Separator =====
+
+# To identify top run scoring batsmen in IPL
+most_runs = df.groupby('batter')['batsman_runs'].sum().sort_values(ascending=False)
+top_batsman = most_runs.head(15)
+
+print(top_batsman)
+print("-------------------------")
+
+# To compare total runs scored by each team
+team_runs = df.groupby('batting_team')['batsman_runs'].sum().sort_values(ascending=False)
+team_runs.head(15)
+
+
+# ===== Cell Separator =====
+
+# To analyze player performance using runs, balls, and matches
+player_stats = df.groupby('batter').agg({
+    'batsman_runs': 'sum',
+    'ball': 'count',
+    'is_wicket': 'sum'
+})
+
+matches_played = df.groupby('batter')['match_id'].nunique()
+player_stats['matches'] = matches_played
+
+player_stats = player_stats.sort_values(by='batsman_runs', ascending=False)
+
+top_batter_stats = player_stats.head(15)
+
+print("top_batter_stats:")
+print(top_batter_stats)
+
+
+# ===== Cell Separator =====
+
+player_stats = player_stats[player_stats['batsman_runs'] > 1000]
+
+player_stats['strike_rate'] = (
+    player_stats['batsman_runs'] / player_stats['ball'] * 100
+)
+
+player_stats = player_stats.sort_values(by='batsman_runs', ascending=False)
+
+print(player_stats.head(15))
+
+
+# ===== Cell Separator =====
+
+top_batter_stats['strike_rate'] = (
+    top_batter_stats['batsman_runs'] / top_batter_stats['ball'] * 100
+)
+
+top_batter_stats = top_batter_stats.sort_values(by='strike_rate', ascending=False)
+
+print(top_batter_stats)
+
+
+# ===== Cell Separator =====
+
+# To identify top batsmen against each team
+runs_against_team = (
+    df.groupby(['bowling_team', 'batter'])['batsman_runs']
+    .sum()
+    .reset_index()
+)
+
+top_against_each_team = runs_against_team.loc[
+    runs_against_team.groupby('bowling_team')['batsman_runs'].idxmax()
+]
+
+top_against_each_team = top_against_each_team.sort_values(by='batsman_runs', ascending=False)
+
+print(top_against_each_team)
+
+
+# ===== Cell Separator =====
+
+# To visualize top batsmen performance by runs scored
+plt.figure(figsize=(10, 6))
+sns.barplot(x=top_batter_stats['batsman_runs'], y=top_batter_stats.index)
+
+plt.title("Top 15 Batsmen by Runs")
+plt.xlabel("Runs")
+plt.ylabel("Batsman")
+
+plt.show()
+
+
+# ===== Cell Separator =====
+
+# To analyze correlation between numerical variables
+sns.heatmap(player_stats.corr(), annot=True, cmap='coolwarm')
+
+plt.title("Correlation Heatmap")
+plt.show()
+
+
+# ===== Cell Separator =====
+
+matches = pd.read_excel("deliveries_ipl1.xlsx", sheet_name="match_data")
+
+matches.info()
+
+matches = matches.fillna({
+    'result_margin': 0,
+    'city': "Abu Dhabi",
+    'target_runs': matches['target_runs'].mean(),
+    'target_overs': 0
+})
+
+print(matches.isnull().sum())
+
+
+# ===== Cell Separator =====
+
+# To analyze season-wise team performance
+season_wins = matches.groupby(['season', 'winner']).size().reset_index(name='wins')
+
+top_teams = matches['winner'].value_counts().head(5).index
+season_wins = season_wins[season_wins['winner'].isin(top_teams)]
+
+plt.figure(figsize=(18, 5))
+sns.lineplot(data=season_wins, x='season', y='wins', hue='winner', marker='>')
+
+plt.title("Season-wise Team Wins")
+plt.xlabel("Season")
+plt.ylabel("Number of Wins")
+
+plt.legend(bbox_to_anchor=(1, 1), loc='upper left')
+plt.show()
+
+
+# ===== Cell Separator =====
+
+# To study distribution of runs per ball
+sns.histplot(df['total_runs'], bins=10, kde=True)
+
+plt.title("frequency of runs")
+plt.show()
+
+
+# ===== Cell Separator =====
+
+# To compare total runs by each team
+team_runs = df.groupby('batting_team')['batsman_runs'].sum().sort_values(ascending=False)
+
+sns.barplot(x=team_runs.values, y=team_runs.index)
+
+plt.title("Total Runs by Team")
+plt.show()
+
+
+# ===== Cell Separator =====
+
+# To visualize match wins distribution among teams
+wins = matches['winner'].value_counts()
+
+plt.figure(figsize=(4, 5))
+plt.pie(
+    wins.values,
+    labels=wins.index,
+    autopct='%1.1f%%',
+    textprops={'fontsize': 7},
+    colors=sns.color_palette("hls", 15)
+)
+
+plt.title("Match Wins Distribution")
+plt.show()
+
+
+# ===== Cell Separator =====
+
+# To identify top batsmen against each team (visual)
+runs_against = df.groupby(['bowling_team', 'batter'])['batsman_runs'].sum().reset_index()
+
+top_against = runs_against.loc[
+    runs_against.groupby('bowling_team')['batsman_runs'].idxmax()
+]
+
+sns.barplot(
+    x='batsman_runs',
+    y='batter',
+    data=top_against.head(20),
+    hue='bowling_team'
+)
+
+plt.title("Top Batsman Against Each Team")
+plt.legend(bbox_to_anchor=(1, 1), loc='upper left')
+plt.show()
+
+
+# ===== Cell Separator =====
+
+# To analyze relationships between multiple variables
+sns.pairplot(player_stats[['batsman_runs', 'ball', 'strike_rate']])
+plt.show()
+
+
+# ===== Cell Separator =====
+
+# To study relationship between balls faced and runs scored
+sns.scatterplot(x=player_stats['ball'], y=player_stats['batsman_runs'])
+
+plt.title("Runs vs Balls Faced")
+plt.xlabel("Balls")
+plt.ylabel("Runs")
+
+plt.show()
+
+
+# ===== Cell Separator =====
+
+# To detect outliers in runs distribution
+sns.boxplot(y=player_stats['batsman_runs'])
+
+plt.title("Runs Distribution")
+plt.show()
+
+
+# ===== Cell Separator =====
+
+# To identify outliers using IQR method
+q1 = player_stats['batsman_runs'].quantile(0.25)
+q3 = player_stats['batsman_runs'].quantile(0.75)
+
+IQR = q3 - q1
+
+lower_bound = q1 - 1.5 * IQR
+upper_bound = q3 + 1.5 * IQR
+
+outliers = player_stats[
+    (player_stats['batsman_runs'] < lower_bound) |
+    (player_stats['batsman_runs'] > upper_bound)
+]
+
+print(outliers.count())
+
+
+# ===== Cell Separator =====
+
+# To model relationship between balls faced and runs scored using regression
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_squared_error, r2_score
+from sklearn.model_selection import train_test_split
+
+player_stats = df.groupby('batter').agg(
+    runs=('batsman_runs', 'sum'),
+    balls=('ball', 'count')
+)
+
+x = player_stats[['balls']]
+y = player_stats['runs']
+
+x_train, x_test, y_train, y_test = train_test_split(
+    x, y, test_size=0.5, random_state=100
+)
+
+model = LinearRegression()
+model.fit(x_train, y_train)
+
+y_pred = model.predict(x_test)
+
+print(model.intercept_)
+print(model.coef_)
+print(r2_score(y_test, y_pred))
+print(mean_squared_error(y_test, y_pred))
+
+new_data = pd.DataFrame({'balls': [30, 50, 100]})
+predicted_runs = model.predict(new_data)
+
+print(predicted_runs)
+
+
+# ===== Cell Separator =====
+
+sns.scatterplot(x=x_test['balls'], y=y_test)
+plt.plot(x_test, y_pred, color='red')
+
+plt.title("Regression: Balls vs Runs")
+plt.xlabel("Balls")
+plt.ylabel("Runs")
+
+plt.show()
+
+# There is a strong positive relationship between balls faced and runs scored
+
+
+# ===== Cell Separator =====
+
+# To analyze relationship between balls bowled and wickets taken
+bowler_stats = df.groupby('bowler').agg(
+    balls=('ball', 'count'),
+    wickets=('is_wicket', 'sum')
+)
+
+x = bowler_stats[['balls']]
+y = bowler_stats['wickets']
+
+x_train, x_test, y_train, y_test = train_test_split(
+    x, y, test_size=0.5, random_state=15
+)
+
+model = LinearRegression()
+model.fit(x_train, y_train)
+
+y_pred = model.predict(x_test)
+
+print(model.intercept_)
+print(model.coef_)
+print(r2_score(y_test, y_pred))
+print(mean_squared_error(y_test, y_pred))
+
+sns.scatterplot(x=bowler_stats['balls'], y=bowler_stats['wickets'])
+plt.plot(x_test, y_pred, color='red')
+
+plt.show()
+
+
+# ===== Cell Separator =====
+
+print(bowler_stats)
+
+
+# ===== Cell Separator =====
+
+# Hypothesis Testing
+from scipy.stats import t
+
+df_first = df[df['inning'] == 1]
+
+total_v = df_first.groupby(['match_id', 'batting_team'])['total_runs'].sum().reset_index()
+
+half = len(total_v) // 2
+
+second_data = total_v.iloc[:half]['total_runs']
+sample_data = total_v.iloc[half:]['total_runs']
+
+hypothesized_mean = second_data.mean()
+sample_mean = sample_data.mean()
+std_dev = sample_data.std()
+
+n = len(sample_data)
+
+t_value = (sample_mean - hypothesized_mean) / (std_dev / math.sqrt(n))
+p_value = 1 - t.cdf(t_value, df=n - 1)
+
+alpha = 0.05
+
+if p_value < alpha:
+    print("Reject ho")
+else:
+    print("Fail to reject ho")
+
+print("t_val", t_value)
+print("p_value", p_value)
+
+
+# ===== Cell Separator =====
+
+# Batter vs Bowler dismissals
+batter_vs_bowler = df[df['is_wicket'] == 1].groupby(
+    ['batter', 'bowler']
+).size().reset_index(name='dismissals')
+
+print(batter_vs_bowler.sort_values(by='dismissals', ascending=False).head(30))
+
+
+# ===== Cell Separator =====
+
+# Season-wise wins for top teams
+top_teams = matches['winner'].value_counts().head(4).index
+
+for team in top_teams:
+    team_data = season_wins[season_wins['winner'] == team]
+
+    plt.figure(figsize=(8, 4))
+    sns.lineplot(data=team_data, x='season', y='wins', marker='o')
+
+    plt.title(f"{team} - Season-wise Wins")
+    plt.show()
+
+
+# ===== Cell Separator =====
+
+# Venue-wise wins
+venue_wins = matches.groupby(['city', 'winner']).size().reset_index(name='wins')
+
+top_venues = venue_wins['city'].value_counts().head(10).index
+venue_wins = venue_wins[venue_wins['city'].isin(top_venues)]
+
+plt.figure(figsize=(14, 5))
+sns.barplot(data=venue_wins, x='city', y='wins', hue='winner')
+
+plt.title("Venue-wise Wins Distribution")
+plt.xlabel("Venue")
+plt.ylabel("Wins")
+
+plt.xticks(rotation=45)
+plt.legend(bbox_to_anchor=(1, 1), loc='upper left')
+
+plt.show()
+
+
+# ===== Cell Separator =====
+
+# Bowler consistency
+bowler_match_wickets = df[df['is_wicket'] == 1].groupby(
+    ['bowler', 'match_id']
+).size().reset_index(name='wickets')
+
+top_bowlers = (
+    bowler_match_wickets.groupby('bowler')['wickets']
+    .sum()
+    .sort_values(ascending=False)
+    .head(10)
+    .index
+)
+
+filtered = bowler_match_wickets[
+    bowler_match_wickets['bowler'].isin(top_bowlers)
+]
+
+sns.boxplot(x='bowler', y='wickets', data=filtered)
+
+plt.xticks(rotation=90)
+plt.title("Consistency of Bowlers (Wickets per Match)")
+
+plt.show()
