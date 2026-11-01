@@ -446,3 +446,999 @@ plt.xticks(rotation=90)
 plt.title("Consistency of Bowlers (Wickets per Match)")
 
 plt.show()
+
+# ==============================
+# RANDOM FOREST CLASSIFIER - V1
+# ==============================
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
+
+# PREPARE DATA
+rf_df = matches.copy()
+
+rf_df['date'] = pd.to_datetime(rf_df['date'], errors='coerce')
+
+rf_df = rf_df.dropna(
+    subset=['date', 'team1', 'team2', 'winner', 'venue']
+).copy()
+
+# CALCULATE FIRST INNINGS SCORES
+first_innings = (
+    df[df['inning'] == 1]
+    .groupby('match_id')['total_runs']
+    .sum()
+    .reset_index(name='first_innings_score')
+)
+
+rf_df = pd.merge(
+    rf_df,
+    first_innings,
+    left_on='id',
+    right_on='match_id',
+    how='left'
+)
+
+# SORT MATCHES CHRONOLOGICALLY
+rf_df = rf_df.sort_values(
+    ['date', 'id']
+).reset_index(drop=True)
+
+# HISTORICAL STATISTICS
+team_wins = {}
+team_matches = {}
+
+h2h_wins = {}
+h2h_matches = {}
+
+venue_h2h_wins = {}
+venue_h2h_matches = {}
+
+venue_scores = {}
+
+rf_data = []
+
+# CREATE TWO ROWS FOR EACH MATCH
+for _, match in rf_df.iterrows():
+
+    team1 = match['team1']
+    team2 = match['team2']
+    winner = match['winner']
+    venue = match['venue']
+
+    toss_winner = match['toss_winner']
+    toss_decision = str(match['toss_decision']).lower()
+
+    # HISTORICAL VENUE SCORE
+    previous_scores = venue_scores.get(venue, [])
+
+    if len(previous_scores) > 0:
+        avg_venue_score = np.mean(previous_scores)
+    else:
+        avg_venue_score = 170
+
+    if avg_venue_score < 165:
+        venue_category = 'Low'
+    elif avg_venue_score <= 190:
+        venue_category = 'Challenging'
+    else:
+        venue_category = 'High'
+
+    # CREATE FEATURES FOR BOTH TEAMS
+    for team, opponent in [(team1, team2), (team2, team1)]:
+
+        # TEAM WIN PERCENTAGE
+        played = team_matches.get(team, 0)
+        wins = team_wins.get(team, 0)
+
+        team_win_rate = wins / played if played > 0 else 0.5
+
+        # OPPONENT WIN PERCENTAGE
+        opp_played = team_matches.get(opponent, 0)
+        opp_wins = team_wins.get(opponent, 0)
+
+        opponent_win_rate = (
+            opp_wins / opp_played if opp_played > 0 else 0.5
+        )
+
+        # OVERALL HEAD-TO-HEAD WIN PERCENTAGE
+        h2h_key = (team, opponent)
+
+        h2h_played = h2h_matches.get(h2h_key, 0)
+        h2h_win = h2h_wins.get(h2h_key, 0)
+
+        overall_h2h = (
+            h2h_win / h2h_played if h2h_played > 0 else None
+        )
+
+        # VENUE-SPECIFIC HEAD-TO-HEAD WIN PERCENTAGE
+        venue_key = (venue, team, opponent)
+
+        venue_played = venue_h2h_matches.get(venue_key, 0)
+        venue_win = venue_h2h_wins.get(venue_key, 0)
+
+        venue_h2h = (
+            venue_win / venue_played if venue_played > 0 else None
+        )
+
+        # FALLBACK: VENUE H2H -> OVERALL H2H -> TEAM WIN RATE
+        if venue_h2h is not None:
+            h2h_win_rate = venue_h2h
+        elif overall_h2h is not None:
+            h2h_win_rate = overall_h2h
+        else:
+            h2h_win_rate = team_win_rate
+
+        # TOSS FEATURES
+        toss_won = int(toss_winner == team)
+
+        if toss_decision == 'bat':
+            batting_first = int(toss_winner == team)
+        else:
+            batting_first = int(toss_winner != team)
+
+        # TARGET
+        target = int(winner == team)
+
+        rf_data.append({
+            'match_id': match['id'],
+            'date': match['date'],
+            'team': team,
+            'opponent': opponent,
+            'venue': venue,
+            'toss_won': toss_won,
+            'batting_first': batting_first,
+            'venue_category': venue_category,
+            'h2h_win_rate': h2h_win_rate,
+            'team_win_rate': team_win_rate,
+            'opponent_win_rate': opponent_win_rate,
+            'winner': target
+        })
+
+    # UPDATE HISTORICAL DATA AFTER THE MATCH
+    for team, opponent in [(team1, team2), (team2, team1)]:
+
+        team_matches[team] = team_matches.get(team, 0) + 1
+
+        if winner == team:
+            team_wins[team] = team_wins.get(team, 0) + 1
+
+        h2h_key = (team, opponent)
+
+        h2h_matches[h2h_key] = (
+            h2h_matches.get(h2h_key, 0) + 1
+        )
+
+        if winner == team:
+            h2h_wins[h2h_key] = (
+                h2h_wins.get(h2h_key, 0) + 1
+            )
+
+        venue_key = (venue, team, opponent)
+
+        venue_h2h_matches[venue_key] = (
+            venue_h2h_matches.get(venue_key, 0) + 1
+        )
+
+        if winner == team:
+            venue_h2h_wins[venue_key] = (
+                venue_h2h_wins.get(venue_key, 0) + 1
+            )
+
+    # UPDATE VENUE SCORE HISTORY
+    if pd.notna(match['first_innings_score']):
+        venue_scores.setdefault(venue, []).append(
+            match['first_innings_score']
+        )
+
+# CREATE FINAL DATAFRAME
+rf_data = pd.DataFrame(rf_data)
+
+print("Random Forest dataset:", rf_data.shape)
+print(rf_data.head())
+
+# SELECT X AND Y
+X = rf_data[
+    [
+        'team',
+        'opponent',
+        'venue',
+        'toss_won',
+        'batting_first',
+        'venue_category',
+        'h2h_win_rate',
+        'team_win_rate',
+        'opponent_win_rate'
+    ]
+]
+
+y = rf_data['winner']
+
+# ONE HOT ENCODING
+X = pd.get_dummies(
+    X,
+    columns=['team', 'opponent', 'venue', 'venue_category']
+)
+
+# CHRONOLOGICAL TRAIN TEST SPLIT
+match_order = (
+    rf_data[['match_id', 'date']]
+    .drop_duplicates()
+    .sort_values(['date', 'match_id'])
+)
+
+split_index = int(0.8 * len(match_order))
+
+train_ids = set(match_order.iloc[:split_index]['match_id'])
+test_ids = set(match_order.iloc[split_index:]['match_id'])
+
+train_index = rf_data['match_id'].isin(train_ids)
+test_index = rf_data['match_id'].isin(test_ids)
+
+X_train = X.loc[train_index]
+X_test = X.loc[test_index]
+
+y_train = y.loc[train_index]
+y_test = y.loc[test_index]
+
+# ALIGN FEATURES
+X_test = X_test.reindex(
+    columns=X_train.columns,
+    fill_value=0
+)
+
+print("\nTraining samples:", len(X_train))
+print("Testing samples:", len(X_test))
+
+# RANDOM FOREST MODEL
+rf = RandomForestClassifier(
+    n_estimators=300,
+    min_samples_split=5,
+    min_samples_leaf=2,
+    random_state=42,
+    n_jobs=-1
+)
+
+rf.fit(X_train, y_train)
+
+print("\nRANDOM FOREST TRAINED SUCCESSFULLY!")
+
+# PREDICTION
+y_pred = rf.predict(X_test)
+
+# EVALUATION
+print("\nRANDOM FOREST MODEL EVALUATION")
+
+print("Accuracy:", accuracy_score(y_test, y_pred))
+
+print("\nConfusion Matrix:")
+print(confusion_matrix(y_test, y_pred))
+
+print("\nClassification Report:")
+print(classification_report(y_test, y_pred, zero_division=0))
+
+# FEATURE IMPORTANCE
+importance = pd.DataFrame({
+    'Feature': X_train.columns,
+    'Importance': rf.feature_importances_
+}).sort_values(
+    by='Importance',
+    ascending=False
+)
+
+print("\nTOP 15 FEATURE IMPORTANCES:")
+print(importance.head(15))
+
+# VISUALIZATION
+plt.figure(figsize=(8, 5))
+
+plt.barh(
+    importance.head(15)['Feature'],
+    importance.head(15)['Importance']
+)
+
+plt.xlabel("Importance")
+plt.ylabel("Features")
+plt.title("Random Forest V1 - Feature Importance")
+plt.gca().invert_yaxis()
+
+plt.tight_layout()
+plt.show()
+# ==========================================================
+# IPL KNN REGRESSOR - COMPLETE MODEL
+# PREDICT FINAL INNINGS RUNS USING FIRST 6 OVERS
+# ==========================================================
+
+import pandas as pd
+import numpy as np
+
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.neighbors import KNeighborsRegressor
+
+from sklearn.metrics import (
+    mean_absolute_error,
+    mean_squared_error,
+    r2_score
+)
+
+# STEP 1: LOAD DATA
+
+knn_delivery = df.copy()
+knn_matches = matches.copy()
+
+# STEP 2: LEGAL DELIVERIES
+
+knn_delivery = knn_delivery[
+    knn_delivery['inning'].isin([1, 2])
+].copy()
+
+extras = (
+    knn_delivery['extras_type']
+    .fillna('')
+    .astype(str)
+    .str.lower()
+    .str.strip()
+)
+
+illegal_extras = ['wides', 'wide', 'noballs', 'noball', 'no ball']
+
+knn_delivery['legal_ball'] = (
+    ~extras.isin(illegal_extras)
+).astype(int)
+
+# STEP 3: COMPLETE INNINGS STATISTICS
+
+innings_total = (
+    knn_delivery
+    .groupby(['match_id', 'inning'])
+    .agg(
+        batting_team=('batting_team', 'first'),
+        bowling_team=('bowling_team', 'first'),
+        final_runs=('total_runs', 'sum')
+    )
+    .reset_index()
+)
+
+# STEP 4: POWERPLAY STATISTICS
+
+powerplay = knn_delivery[
+    knn_delivery['over'] < 6
+].copy()
+
+powerplay_stats = (
+    powerplay
+    .groupby(['match_id', 'inning'])
+    .agg(
+        pp_runs=('total_runs', 'sum'),
+        pp_wickets=('is_wicket', 'sum'),
+        pp_fours=('batsman_runs', lambda x: (x == 4).sum()),
+        pp_sixes=('batsman_runs', lambda x: (x == 6).sum()),
+        pp_legal_balls=('legal_ball', 'sum')
+    )
+    .reset_index()
+)
+
+# STEP 5: MERGE DATA
+
+knn_data = innings_total.merge(
+    powerplay_stats,
+    on=['match_id', 'inning'],
+    how='inner'
+)
+
+knn_data = knn_data[
+    knn_data['pp_legal_balls'] >= 36
+].copy()
+
+knn_data['pp_run_rate'] = (
+    knn_data['pp_runs'] /
+    (knn_data['pp_legal_balls'] / 6)
+)
+
+venue_info = (
+    knn_matches[['id', 'venue']]
+    .drop_duplicates(subset='id')
+    .rename(columns={'id': 'match_id'})
+)
+
+knn_data = knn_data.merge(
+    venue_info,
+    on='match_id',
+    how='left'
+)
+
+knn_data = knn_data.dropna().reset_index(drop=True)
+
+print("KNN dataset created:", knn_data.shape)
+display(knn_data.head())
+
+# STEP 6: FEATURES AND TARGET
+
+categorical_features = [
+    'batting_team',
+    'bowling_team',
+    'venue'
+]
+
+numerical_features = [
+    'inning',
+    'pp_runs',
+    'pp_wickets',
+    'pp_fours',
+    'pp_sixes',
+    'pp_legal_balls',
+    'pp_run_rate'
+]
+
+features = categorical_features + numerical_features
+target = 'final_runs'
+
+# STEP 7: CHRONOLOGICAL TRAIN-TEST SPLIT
+
+match_order = (
+    knn_data[['match_id', 'date']]
+    if 'date' in knn_data.columns
+    else knn_data[['match_id']].merge(
+        knn_matches[['id', 'date']].rename(
+            columns={'id': 'match_id'}
+        ),
+        on='match_id',
+        how='left'
+    )
+)
+
+match_order = (
+    match_order.drop_duplicates('match_id')
+    .sort_values(['date', 'match_id'])
+)
+
+split_index = int(len(match_order) * 0.80)
+
+train_ids = set(match_order.iloc[:split_index]['match_id'])
+test_ids = set(match_order.iloc[split_index:]['match_id'])
+
+train_data = knn_data[
+    knn_data['match_id'].isin(train_ids)
+].copy()
+
+test_data = knn_data[
+    knn_data['match_id'].isin(test_ids)
+].copy()
+
+X_train = train_data[features]
+y_train = train_data[target]
+
+X_test = test_data[features]
+y_test = test_data[target]
+
+print("Training innings:", len(train_data))
+print("Testing innings:", len(test_data))
+
+# STEP 8: PREPROCESSING
+
+preprocessor = ColumnTransformer(
+    transformers=[
+        (
+            'categorical',
+            OneHotEncoder(handle_unknown='ignore'),
+            categorical_features
+        ),
+        (
+            'numerical',
+            StandardScaler(),
+            numerical_features
+        )
+    ]
+)
+
+# STEP 9: KNN REGRESSOR
+
+knn_model = Pipeline(steps=[
+    ('preprocessor', preprocessor),
+    ('regressor', KNeighborsRegressor(
+        n_neighbors=5,
+        weights='distance',
+        p=2
+    ))
+])
+
+# STEP 10: TRAIN
+
+knn_model.fit(X_train, y_train)
+
+print("\nKNN REGRESSOR TRAINED SUCCESSFULLY!")
+
+# STEP 11: PREDICTION
+
+y_pred = knn_model.predict(X_test)
+
+# STEP 12: EVALUATION
+
+print("\nKNN MODEL EVALUATION")
+
+print("MAE:", mean_absolute_error(y_test, y_pred))
+print("MSE:", mean_squared_error(y_test, y_pred))
+print("RMSE:", np.sqrt(mean_squared_error(y_test, y_pred)))
+print("R2 Score:", r2_score(y_test, y_pred))
+
+# STEP 13: ACTUAL VS PREDICTED
+
+results = pd.DataFrame({
+    'Actual Runs': y_test.values,
+    'Predicted Runs': np.round(y_pred, 2)
+})
+
+results['Absolute Error'] = abs(
+    results['Actual Runs'] - results['Predicted Runs']
+)
+
+print("\nACTUAL VS PREDICTED RUNS:")
+display(results.head(15))
+
+print("\nKNN REGRESSOR COMPLETED!")
+
+# ==============================
+# LOGISTIC REGRESSION
+# ==============================
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import MinMaxScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    classification_report,
+    roc_auc_score
+)
+
+# PREPARE DATA
+lr_df = df.copy()
+
+lr_df = lr_df[lr_df['inning'].isin([1, 2])].copy()
+
+lr_df['is_wicket'] = lr_df['is_wicket'].astype(int)
+
+# SORT DELIVERIES
+lr_df = lr_df.sort_values(
+    ['match_id', 'inning', 'over', 'ball']
+).reset_index(drop=True)
+
+# CALCULATE SCORE BEFORE CURRENT DELIVERY
+lr_df['score_before'] = (
+    lr_df.groupby(['match_id', 'inning'])['total_runs']
+    .transform(lambda x: x.cumsum().shift(1, fill_value=0))
+)
+
+# CALCULATE WICKETS BEFORE CURRENT DELIVERY
+lr_df['wickets_before'] = (
+    lr_df.groupby(['match_id', 'inning'])['is_wicket']
+    .transform(lambda x: x.cumsum().shift(1, fill_value=0))
+)
+
+# DELIVERY NUMBER
+lr_df['ball_number'] = (
+    lr_df.groupby(['match_id', 'inning']).cumcount()
+)
+
+# SELECT X AND Y
+X = lr_df[
+    [
+        'inning',
+        'over',
+        'ball',
+        'ball_number',
+        'score_before',
+        'wickets_before'
+    ]
+]
+
+y = lr_df['is_wicket']
+
+# TRAIN TEST SPLIT
+X_train, X_test, y_train, y_test = train_test_split(
+    X,
+    y,
+    test_size=0.2,
+    random_state=42,
+    stratify=y
+)
+
+print("Training deliveries:", len(X_train))
+print("Testing deliveries:", len(X_test))
+
+print("\nTraining classes:")
+print(y_train.value_counts())
+
+print("\nTesting classes:")
+print(y_test.value_counts())
+
+# NORMALIZATION
+scaler = MinMaxScaler()
+
+X_train = scaler.fit_transform(X_train)
+X_test = scaler.transform(X_test)
+
+# LOGISTIC REGRESSION MODEL
+lr = LogisticRegression(max_iter=1000)
+
+lr.fit(X_train, y_train)
+
+print("\nLOGISTIC REGRESSION TRAINED SUCCESSFULLY!")
+
+# PREDICTION
+y_pred = lr.predict(X_test)
+
+# WICKET PROBABILITY
+y_probability = lr.predict_proba(X_test)[:, 1]
+
+# EVALUATION
+print("\nLOGISTIC REGRESSION MODEL EVALUATION")
+
+print("Accuracy:", accuracy_score(y_test, y_pred))
+
+print("\nConfusion Matrix:")
+print(confusion_matrix(y_test, y_pred))
+
+print("\nClassification Report:")
+print(classification_report(y_test, y_pred, zero_division=0))
+
+print("ROC-AUC Score:", roc_auc_score(y_test, y_probability))
+
+# ACTUAL VS PREDICTED
+results = pd.DataFrame({
+    'Actual Wicket': y_test.values,
+    'Predicted Wicket': y_pred,
+    'Wicket Probability': y_probability.round(4)
+})
+
+print("\nACTUAL VS PREDICTED:")
+print(results.head(15))
+
+# VISUALIZATION
+plt.figure(figsize=(6, 3))
+
+plt.hist(y_probability, bins=20)
+
+plt.xlabel("Predicted Wicket Probability")
+plt.ylabel("Number of Deliveries")
+plt.title("Logistic Regression: Wicket Probability")
+
+plt.grid(True)
+plt.show()
+
+# CONFUSION MATRIX VISUALIZATION
+cm = confusion_matrix(y_test, y_pred)
+
+plt.figure(figsize=(3, 2))
+
+plt.imshow(cm)
+plt.colorbar()
+
+plt.xticks([0, 1], ['No Wicket', 'Wicket'])
+plt.yticks([0, 1], ['No Wicket', 'Wicket'])
+
+plt.xlabel("Predicted")
+plt.ylabel("Actual")
+plt.title("Logistic Regression Confusion Matrix")
+
+for i in range(2):
+    for j in range(2):
+        plt.text(j, i, cm[i, j], ha='center', va='center')
+
+plt.show()
+
+# ==============================
+# K-MEANS CLUSTERING
+# ==============================
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+from sklearn.preprocessing import MinMaxScaler
+from sklearn.cluster import KMeans
+
+# PREPARE DATA
+kmeans_df = df.copy()
+
+# Calculate balls faced (exclude wides)
+extras = kmeans_df['extras_type'].fillna('').astype(str).str.lower().str.strip()
+
+kmeans_df['balls_faced'] = (~extras.isin(
+    ['wides', 'wide']
+)).astype(int)
+
+# BATSMAN STATISTICS
+batsman_stats = (
+    kmeans_df.groupby('batter')
+    .agg(
+        total_runs=('batsman_runs', 'sum'),
+        balls_faced=('balls_faced', 'sum'),
+        fours=('batsman_runs', lambda x: (x == 4).sum()),
+        sixes=('batsman_runs', lambda x: (x == 6).sum()),
+        matches_played=('match_id', 'nunique')
+    )
+    .reset_index()
+)
+
+# CALCULATE STRIKE RATE
+batsman_stats['strike_rate'] = (
+    batsman_stats['total_runs'] /
+    batsman_stats['balls_faced'].replace(0, np.nan)
+) * 100
+
+# CALCULATE RUNS PER MATCH
+batsman_stats['runs_per_match'] = (
+    batsman_stats['total_runs'] /
+    batsman_stats['matches_played']
+)
+
+batsman_stats = batsman_stats.replace(
+    [np.inf, -np.inf], np.nan
+).dropna()
+
+# SELECT X
+X = batsman_stats[
+    [
+        'total_runs',
+        'balls_faced',
+        'strike_rate',
+        'runs_per_match',
+        'fours',
+        'sixes'
+    ]
+]
+
+# NORMALIZATION
+scaler = MinMaxScaler()
+
+X_scaled = scaler.fit_transform(X)
+
+# K-MEANS MODEL
+kmeans = KMeans(
+    n_clusters=3,
+    random_state=42,
+    n_init=10
+)
+
+kmeans.fit(X_scaled)
+
+# PREDICTION / CLUSTER ASSIGNMENT
+batsman_stats['Cluster'] = kmeans.labels_
+
+print("K-MEANS MODEL TRAINED SUCCESSFULLY!")
+
+# DISPLAY RESULTS
+print("\nBATSMAN CLUSTER RESULTS")
+
+print(
+    batsman_stats[
+        ['batter', 'total_runs', 'strike_rate',
+         'runs_per_match', 'Cluster']
+    ].head(20)
+)
+
+# CLUSTER SUMMARY
+print("\nCLUSTER SUMMARY")
+
+print(
+    batsman_stats.groupby('Cluster')[
+        ['total_runs', 'strike_rate',
+         'runs_per_match', 'fours', 'sixes']
+    ].mean().round(2)
+)
+
+# VISUALIZATION
+plt.figure(figsize=(5, 4))
+
+plt.scatter(
+    batsman_stats['total_runs'],
+    batsman_stats['strike_rate'],
+    c=batsman_stats['Cluster'],
+    cmap='viridis',
+    s=60
+)
+
+plt.xlabel("Total Runs")
+plt.ylabel("Strike Rate")
+plt.title("K-Means Clustering: Batsman Performance")
+plt.colorbar(label="Cluster")
+plt.grid(True)
+plt.show()
+
+# CLUSTER DISTRIBUTION
+plt.figure(figsize=(5, 2))
+
+batsman_stats['Cluster'].value_counts().sort_index().plot(
+    kind='bar'
+)
+
+plt.xlabel("Cluster")
+plt.ylabel("Number of Batsmen")
+plt.title("Batsman Cluster Distribution")
+plt.xticks(rotation=0)
+plt.grid(axis='y')
+plt.show()
+
+
+# ==============================
+# DECISION TREE CLASSIFIER
+# ==============================
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+from sklearn.model_selection import train_test_split
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    classification_report,
+    roc_auc_score
+)
+df = pd.read_excel(
+    "deliveries_ipl1.xlsx",
+    sheet_name="deliveries"
+)
+
+matches = pd.read_excel(
+    "deliveries_ipl1.xlsx",
+    sheet_name="match_data"
+)
+
+matches['date'] = pd.to_datetime(matches['date'], errors='coerce')
+
+print("Deliveries dataset:", df.shape)
+print("Matches dataset:", matches.shape)
+
+# PREPARE DATA
+dt_df = df.copy()
+
+dt_df = dt_df[dt_df['inning'].isin([1, 2])].copy()
+
+dt_df['is_wicket'] = dt_df['is_wicket'].astype(int)
+
+# SORT DELIVERIES
+dt_df = dt_df.sort_values(
+    ['match_id', 'inning', 'over', 'ball']
+).reset_index(drop=True)
+
+# CALCULATE SCORE BEFORE CURRENT DELIVERY
+dt_df['score_before'] = (
+    dt_df.groupby(['match_id', 'inning'])['total_runs']
+    .transform(lambda x: x.cumsum().shift(1, fill_value=0))
+)
+
+# CALCULATE WICKETS BEFORE CURRENT DELIVERY
+dt_df['wickets_before'] = (
+    dt_df.groupby(['match_id', 'inning'])['is_wicket']
+    .transform(lambda x: x.cumsum().shift(1, fill_value=0))
+)
+
+# DELIVERY NUMBER
+dt_df['ball_number'] = (
+    dt_df.groupby(['match_id', 'inning']).cumcount()
+)
+
+# SELECT X AND Y
+X = dt_df[
+    [
+        'inning',
+        'over',
+        'ball',
+        'ball_number',
+        'score_before',
+        'wickets_before'
+    ]
+]
+
+y = dt_df['is_wicket']
+
+# TRAIN TEST SPLIT
+X_train, X_test, y_train, y_test = train_test_split(
+    X,
+    y,
+    test_size=0.2,
+    random_state=42,
+    stratify=y
+)
+
+print("Training deliveries:", len(X_train))
+print("Testing deliveries:", len(X_test))
+
+# DECISION TREE MODEL
+dt = DecisionTreeClassifier(
+    criterion='gini',
+    max_depth=8,
+    min_samples_split=20,
+    min_samples_leaf=10,
+    class_weight='balanced',
+    random_state=42
+)
+
+dt.fit(X_train, y_train)
+
+print("\nDECISION TREE TRAINED SUCCESSFULLY!")
+
+# PREDICTION
+y_pred = dt.predict(X_test)
+
+# WICKET PROBABILITY
+y_probability = dt.predict_proba(X_test)[:, 1]
+
+# EVALUATION
+print("\nDECISION TREE MODEL EVALUATION")
+
+print("Accuracy:", accuracy_score(y_test, y_pred))
+
+print("\nConfusion Matrix:")
+print(confusion_matrix(y_test, y_pred))
+
+print("\nClassification Report:")
+print(classification_report(y_test, y_pred, zero_division=0))
+
+print("ROC-AUC Score:", roc_auc_score(y_test, y_probability))
+
+# ACTUAL VS PREDICTED
+results = pd.DataFrame({
+    'Actual Wicket': y_test.values,
+    'Predicted Wicket': y_pred,
+    'Wicket Probability': y_probability.round(4)
+})
+
+print("\nACTUAL VS PREDICTED:")
+print(results.head(15))
+
+# FEATURE IMPORTANCE
+importance = pd.DataFrame({
+    'Feature': X.columns,
+    'Importance': dt.feature_importances_
+}).sort_values(by='Importance', ascending=False)
+
+print("\nFEATURE IMPORTANCE:")
+print(importance)
+
+# CONFUSION MATRIX VISUALIZATION
+cm = confusion_matrix(y_test, y_pred)
+
+plt.figure(figsize=(6, 5))
+plt.imshow(cm)
+plt.colorbar()
+
+plt.xticks([0, 1], ['No Wicket', 'Wicket'])
+plt.yticks([0, 1], ['No Wicket', 'Wicket'])
+
+plt.xlabel("Predicted")
+plt.ylabel("Actual")
+plt.title("Decision Tree Confusion Matrix")
+
+for i in range(2):
+    for j in range(2):
+        plt.text(j, i, cm[i, j], ha='center', va='center')
+
+plt.show()
+
+# FEATURE IMPORTANCE VISUALIZATION
+plt.figure(figsize=(8, 5))
+
+plt.bar(importance['Feature'], importance['Importance'])
+
+plt.xlabel("Features")
+plt.ylabel("Importance")
+plt.title("Decision Tree Feature Importance")
+plt.xticks(rotation=30)
+
+plt.tight_layout()
+plt.show()
+
